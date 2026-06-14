@@ -1,0 +1,186 @@
+name: Secure Trading Pipeline — CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write       # Required for Cosign keyless signing (OIDC)
+  security-events: write # Required for GitHub Security tab uploads
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/secure-trading-pipeline/order-service
+
+jobs:
+  # ─── Stage 1: SAST + Dependency Audit ───────────────────────────────────────
+  security-scan:
+    name: Security Scan (Trivy + Snyk)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trivy — filesystem SAST scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          exit-code: 1
+          format: sarif
+          output: trivy-sast.sarif
+
+      - name: Upload Trivy SAST results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-sast.sarif
+
+      - name: Snyk — dependency audit
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high --sarif-file-output=snyk.sarif
+        continue-on-error: false
+
+      - name: Upload Snyk results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: snyk.sarif
+
+  # ─── Stage 2: Build + Container Scan ────────────────────────────────────────
+  build-and-scan:
+    name: Build + Container Scan (Trivy)
+    runs-on: ubuntu-latest
+    needs: security-scan
+    outputs:
+      image-digest: ${{ steps.build.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (no push yet — scan first)
+        uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: src/OrderService
+          push: false
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy — container image scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          severity: CRITICAL
+          exit-code: 1
+          format: sarif
+          output: trivy-image.sarif
+
+      - name: Upload Trivy image scan results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-image.sarif
+
+      - name: Push image (only after clean scan)
+        uses: docker/build-push-action@v6
+        with:
+          context: src/OrderService
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: |
+            ${{ env.IMAGE_NAME }}:latest
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha
+
+  # ─── Stage 3: Sign image with Cosign ────────────────────────────────────────
+  sign-image:
+    name: Sign Container Image (Cosign)
+    runs-on: ubuntu-latest
+    needs: build-and-scan
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sign image with keyless Cosign (OIDC)
+        run: |
+          cosign sign --yes \
+            --rekor-url https://rekor.sigstore.dev \
+            "${{ env.IMAGE_NAME }}:${{ github.sha }}"
+
+      - name: Attach SBOM to image
+        run: |
+          cosign attach sbom \
+            --sbom <(trivy image --format cyclonedx ${{ env.IMAGE_NAME }}:${{ github.sha }}) \
+            "${{ env.IMAGE_NAME }}:${{ github.sha }}"
+
+  # ─── Stage 4: Load Test Gate ─────────────────────────────────────────────────
+  load-test:
+    name: k6 Load Test Gate
+    runs-on: ubuntu-latest
+    needs: sign-image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start order service for load test
+        run: |
+          docker run -d --name order-service -p 8081:8081 \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          sleep 5
+          curl --retry 10 --retry-delay 2 http://localhost:8081/health
+
+      - name: Run k6 load test
+        uses: grafana/k6-action@v0.3.1
+        with:
+          filename: load-tests/order-service.js
+          flags: --env BASE_URL=http://localhost:8081
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f order-service
+
+  # ─── Stage 5: ArgoCD Deploy ──────────────────────────────────────────────────
+  deploy:
+    name: Trigger ArgoCD Sync
+    runs-on: ubuntu-latest
+    needs: load-test
+
+    steps:
+      - name: Notify ArgoCD to sync
+        run: |
+          curl -s -X POST \
+            -H "Authorization: Bearer ${{ secrets.ARGOCD_TOKEN }}" \
+            "${{ secrets.ARGOCD_URL }}/api/v1/applications/trading-platform/sync" \
+            -d '{"revision": "${{ github.sha }}"}'
