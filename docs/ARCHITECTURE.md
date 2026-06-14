@@ -124,3 +124,34 @@ cosign download sbom ghcr.io/milesbusiness/secure-trading-pipeline/order-service
 ```
 
 This satisfies DORA Art. 9 (ICT risk management) and BAIT Section 11 (third-party software inventory) requirements.
+
+---
+
+## References
+
+### Container Security
+- [Trivy docs](https://aquasecurity.github.io/trivy/latest/)
+- [Snyk docs — container scanning](https://docs.snyk.io/scan-using-snyk/snyk-container)
+- [YouTube: Container security scanning with Trivy (Aqua Security, 20 min)](https://www.youtube.com/watch?v=bgYrhQ6rTXA)
+- [YouTube: DevSecOps pipeline tutorial (TechWorld with Nana, 1h)](https://www.youtube.com/watch?v=v9MnxQOJxWI)
+
+### Cosign & Supply Chain Security
+- [Sigstore / Cosign docs](https://docs.sigstore.dev/cosign/overview/)
+- [Rekor transparency log](https://docs.sigstore.dev/rekor/overview/)
+- [SLSA framework — Supply chain levels for software artefacts](https://slsa.dev/)
+- [YouTube: Sigstore — Keyless signing explained (CNCF, 30 min)](https://www.youtube.com/watch?v=xokM3KtUbSA)
+
+### k6 Load Testing
+- [k6 docs](https://k6.io/docs/)
+- [k6 — thresholds reference](https://k6.io/docs/using-k6/thresholds/)
+- [YouTube: k6 load testing tutorial (k6 official, 30 min)](https://www.youtube.com/watch?v=5OgQuVAR14I)
+
+### GitHub Actions
+- [GitHub Actions docs](https://docs.github.com/en/actions)
+- [GitHub Actions — security hardening](https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions)
+- [YouTube: GitHub Actions full tutorial (TechWorld with Nana, 2h)](https://www.youtube.com/watch?v=R8_veQiYBjI)
+
+### Kubernetes Security
+- [NSA/CISA Kubernetes Hardening Guide (PDF)](https://media.defense.gov/2022/Aug/29/2003066362/-1/-1/0/CTR_KUBERNETES_HARDENING_GUIDANCE_1.2_20220829.PDF)
+- [CIS Kubernetes Benchmark](https://www.cisecurity.org/benchmark/kubernetes)
+- [Kubernetes docs — Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
